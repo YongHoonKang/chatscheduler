@@ -18,11 +18,12 @@
         
         /* 상단 타이틀 영역 스타일 */
         .header-title-group { display: flex; flex-direction: row; gap: 0.8rem; align-items: center; width: 100%; }
-        .header-banner { max-width: 130px; height: auto; border-radius: 4px; display: block; }
+        .header-banner { max-width: 130px; height: auto; border-radius: 4px; display: block; object-fit: contain; }
         .chat-header h1 { font-size: 1.1rem; margin: 0; white-space: nowrap; }
         
-        /* 제도 안내 버튼 스타일 */
-        .policy-btn {
+        /* 제도 안내 및 API키 설정 버튼 스타일 */
+        .header-btn-group { display: flex; gap: 6px; margin-left: auto; }
+        .policy-btn, .key-btn {
             background-color: #3b82f6;
             color: #ffffff;
             border: none;
@@ -31,11 +32,12 @@
             font-size: 0.82rem;
             font-weight: 600;
             cursor: pointer;
-            margin-left: auto;
             transition: background-color 0.2s;
             white-space: nowrap;
         }
+        .key-btn { background-color: #475569; }
         .policy-btn:hover { background-color: #2563eb; }
+        .key-btn:hover { background-color: #334155; }
 
         /* 모달 팝업 스타일 */
         .modal-overlay {
@@ -179,9 +181,13 @@
     <div class="chat-container" id="leftPanel">
         <div class="chat-header">
             <div class="header-title-group">
-                <img src="찾서그림.jpg" alt="SK텔레콤과 함께하는 찾아가는 서비스" class="header-banner">
+                <!-- 한글 파일명 URL 인코딩 및 이미지 로드 실패시 예외 처리(style none) 추가 -->
+                <img src="%EC%B0%BE%EC%84%9C%EA%B7%B8%EB%A6%BC.jpg" alt="서비스 이미지" class="header-banner" onerror="this.style.display='none'">
                 <h1>✈️ AI 출장 컨시어지 Agent</h1>
-                <button class="policy-btn" onclick="openPolicyModal()">📋 제도</button>
+                <div class="header-btn-group">
+                    <button class="key-btn" onclick="setApiKeyPrompt()">🔑 Key</button>
+                    <button class="policy-btn" onclick="openPolicyModal()">📋 제도</button>
+                </div>
             </div>
         </div>
         <div class="chat-messages" id="chatMessages">
@@ -190,7 +196,7 @@
 출장 일정이나 방문 지역을 편하게 말씀해 주세요. 입력하신 정보를 표로 깔끔하게 정리해 드립니다.
 (예시: "2026년 10월 12일에 출발해서 대전 유성구랑 대구 중구 방문 예정이야.)
 
-💡 Tip: 지도 사이의 구분선을 마우스로 끌어 대화창 폭을 넓힐 수 있습니다.</div>
+💡 Tip: 웹호스팅 이용 시 상단 <b>🔑 Key</b> 버튼을 눌러 본인의 Gemini API Key를 입력하세요.</div>
         </div>
         <div class="chat-input-area">
             <input type="text" id="userInput" placeholder="메시지를 입력하세요 (예: 2일차 오전에 대구 수성구 추가해줘)" onkeypress="if(event.key==='Enter') sendMessage()">
@@ -238,7 +244,17 @@
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script>
-        const GEMINI_API_KEY = "AQ.Ab8RN6IF59WMJHfv1j_aXjxgpklbf9JVPKPY3sh2c-nINmYlXQ";
+        // API Key 관리: 브라우저 localStorage 보관 방식 (공개 서버 배포시 필수 안전조치)
+        let userApiKey = localStorage.getItem("GEMINI_API_KEY") || "";
+
+        function setApiKeyPrompt() {
+            const key = prompt("Google Gemini API Key를 입력하세요:", userApiKey);
+            if (key !== null) {
+                userApiKey = key.trim();
+                localStorage.setItem("GEMINI_API_KEY", userApiKey);
+                if (userApiKey) alert("API Key가 브라우저에 저장되었습니다.");
+            }
+        }
 
         // 모달 제어 함수
         function openPolicyModal() {
@@ -260,7 +276,7 @@
 
         let mapWaypointMarkers = [];
         let mapPolylines = [];
-        let mapSegmentMarkers = []; // 경로 노선 중앙 번호 마커들
+        let mapSegmentMarkers = [];
         let currentHighlightedIndex = null;
 
         const baseLocations = {
@@ -385,6 +401,14 @@
 
         // 4. 메시지 전송 로직
         async function sendMessage() {
+            if (!userApiKey) {
+                setApiKeyPrompt();
+                if (!userApiKey) {
+                    alert("Gemini API Key를 먼저 설정해야 서비스를 이용할 수 있습니다.");
+                    return;
+                }
+            }
+
             const inputField = document.getElementById("userInput");
             const messageText = inputField.value.trim();
 
@@ -396,8 +420,8 @@
             const loadingDiv = appendMessage("생각 중입니다... 🔍", "bot");
 
             try {
-                const modelName = "gemini-3.5-flash-lite";
-                const responseText = await callGeminiAPI(GEMINI_API_KEY, modelName, messageText);
+                const modelName = "gemini-1.5-flash";
+                const responseText = await callGeminiAPI(userApiKey, modelName, messageText);
                 
                 loadingDiv.remove();
 
@@ -459,13 +483,11 @@
             const legendItems = document.querySelectorAll('.clickable-legend');
             
             if (currentHighlightedIndex === index) {
-                // 이미 선택된 구간 클릭 시 선택 해제 (전체 선명하게 복원)
                 currentHighlightedIndex = null;
                 mapPolylines.forEach(p => p.setStyle({ opacity: 0.85, weight: 6 }));
                 mapSegmentMarkers.forEach(m => m.setOpacity(1.0));
                 legendItems.forEach(el => el.classList.remove('active'));
             } else {
-                // 지정된 구간만 강조, 나머지는 옅게 처리
                 currentHighlightedIndex = index;
                 
                 mapPolylines.forEach((p, idx) => {
@@ -515,7 +537,6 @@
         }
 
         async function drawRouteOnMap(routes) {
-            // 이전 객체들 초기화
             mapWaypointMarkers.forEach(m => map.removeLayer(m));
             mapWaypointMarkers = [];
             
@@ -541,7 +562,6 @@
 
             const latLngs = [];
 
-            // 1) 거점 위치 서클 마커 생성
             routes.forEach((pt, index) => {
                 latLngs.push([pt.lat, pt.lng]);
 
@@ -559,7 +579,6 @@
 
             const segmentColors = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316'];
 
-            // 2) 지도 우상단 범례(Overlay) 동적 생성 (클릭 시 해당 구간만 강조)
             if (routeLegendContainer && routes.length > 1) {
                 let legendHtml = '<div style="margin-top:6px; font-size:0.78rem; color:#64748b; margin-bottom:4px;">👇 클릭 시 해당 이동노선만 강조</div>';
                 for (let i = 0; i < routes.length - 1; i++) {
@@ -575,7 +594,6 @@
                 routeLegendContainer.innerHTML = legendHtml;
             }
 
-            // 3) 이동노선 및 이동노선 '가운데'에 순서 번호 마커 추가
             for (let i = 0; i < routes.length - 1; i++) {
                 const start = routes[i];
                 const end = routes[i + 1];
@@ -597,7 +615,6 @@
                     routePath = [[start.lat, start.lng], [end.lat, end.lng]];
                 }
 
-                // 이동노선 그려주기
                 const polyline = L.polyline(routePath, {
                     color: segColor,
                     weight: 6,
@@ -607,11 +624,9 @@
                 polyline.bindPopup(`<b>${i + 1}구간:</b> ${start.name} ➔ ${end.name}`);
                 mapPolylines.push(polyline);
 
-                // 노선의 중앙 좌표 계산 (노선 점들 중 중간 지점)
                 const midIndex = Math.floor(routePath.length / 2);
                 const midCoord = routePath[midIndex];
 
-                // 노선 중앙에 들어갈 순서 번호 아이콘 생성
                 const numberIcon = L.divIcon({
                     className: 'number-icon',
                     html: `<div class="number-badge" style="background-color: ${segColor};">${i + 1}</div>`,
