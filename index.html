@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 출장 스케줄러 & 지도 에이전트</title>
+    <!-- 브라우저 탭 아이콘 (Favicon: 달력 & 비행기 SVG) -->
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='8' y='16' width='120' height='100' rx='8' fill='%23ffffff' stroke='%23e2e8f0' stroke-width='2'/%3E%3Cpath d='M8 24c0-4.4 3.6-8 8-8h32c4.4 0 8 3.6 8 8v8H8v-8z' fill='%23ff4d4d'/%3E%3Crect x='18' y='10' width='5' height='10' rx='2.5' fill='%23ffffff' stroke='%23cbd5e1' stroke-width='2'/%3E%3Crect x='41' y='10' width='5' height='10' rx='2.5' fill='%23ffffff' stroke='%23cbd5e1' stroke-width='2'/%3E%3Crect x='16' y='36' width='10' height='10' rx='2' fill='%23ff4d4d'/%3E%3Cpath d='M30 46l6-8 10 3 6-10-4-2 7-7c1.5-1.5 1.5-4 0-5.5s-4-1.5-5.5 0l-7 7-2-4-10 6 3 10-8 5z' fill='%232563eb'/%3E%3C/svg%3E">
+    <!-- Leaflet 지도 CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Pretendard', -apple-system, sans-serif; }
+        body { display: flex; height: 100vh; width: 100vw; overflow: hidden; background-color: #f8fafc; color: #334155; }
+        
+        /* 왼쪽 패널: 대화 및 입력 영역 */
+        .chat-container { width: 45%; height: 100vh; display: flex; flex-direction: column; background: #ffffff; min-width: 300px; }
+        .chat-header { padding: 1rem 1.2rem; background: #1e293b; color: white; display: flex; justify-content: flex-start; align-items: center; }
+        
+        /* 상단 타이틀 영역 스타일 */
+        .header-title-group { display: flex; flex-direction: row; gap: 0.8rem; align-items: center; width: 100%; }
+        .header-banner { max-width: 130px; height: auto; border-radius: 4px; display: block; }
+        .chat-header h1 { font-size: 1.1rem; margin: 0; white-space: nowrap; }
+        
+        /* 제도 안내 버튼 스타일 */
+        .policy-btn {
+            background-color: #3b82f6;
+            color: #ffffff;
+            border: none;
+            padding: 0.35rem 0.7rem;
+            border-radius: 6px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            cursor: pointer;
+            margin-left: auto;
+            transition: background-color 0.2s;
+            white-space: nowrap;
+        }
+        .policy-btn:hover { background-color: #2563eb; }
+
+        /* 모달 팝업 스타일 */
+        .modal-overlay {
+            display: none;
+            position: fixed;
+            top: 0; left: 0;
+            width: 100vw; height: 100vh;
+            background: rgba(15, 23, 42, 0.5);
+            backdrop-filter: blur(2px);
+            z-index: 9999;
+            justify-content: center;
+            align-items: center;
+        }
+        .modal-content {
+            background: #ffffff;
+            width: 90%;
+            max-width: 420px;
+            border-radius: 12px;
+            padding: 1.5rem;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+            position: relative;
+            animation: fadeIn 0.2s ease-out;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(-10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; border-bottom: 1px solid #e2e8f0; padding-bottom: 0.5rem; }
+        .modal-header h3 { font-size: 1.05rem; color: #0f172a; display: flex; align-items: center; gap: 6px; }
+        .modal-close { background: none; border: none; font-size: 1.2rem; cursor: pointer; color: #64748b; }
+        .modal-close:hover { color: #0f172a; }
+        .modal-body { font-size: 0.92rem; line-height: 1.6; color: #334155; }
+        .modal-body ul { list-style: none; padding: 0; margin-bottom: 1rem; }
+        .modal-body li { margin-bottom: 0.5rem; background: #f8fafc; padding: 8px 12px; border-radius: 6px; border-left: 3px solid #3b82f6; }
+        .modal-footer-note {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.85rem;
+            color: #d97706;
+            background: #fffbeb;
+            padding: 10px;
+            border-radius: 6px;
+            border: 1px solid #fef3c7;
+        }
+        
+        .chat-messages { flex: 1; padding: 1.2rem; overflow-y: auto; display: flex; flex-direction: column; gap: 1rem; }
+        .message { max-width: 95%; padding: 0.9rem 1.1rem; border-radius: 12px; font-size: 0.95rem; line-height: 1.6; word-break: break-word; }
+        .message.bot { background: #f1f5f9; align-self: flex-start; color: #1e293b; border-bottom-left-radius: 2px; width: 100%; }
+        .message.user { background: #2563eb; color: white; align-self: flex-end; border-bottom-right-radius: 2px; white-space: pre-wrap; }
+        
+        /* 마크다운 스타일링 */
+        .message table { width: 100%; border-collapse: collapse; margin: 0.8rem 0; font-size: 0.88rem; background: #ffffff; border-radius: 6px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.05); table-layout: auto; }
+        .message th { background: #334155; color: white; padding: 8px 12px; text-align: left; font-weight: 600; white-space: nowrap; }
+        .message td { padding: 8px 12px; border-bottom: 1px solid #e2e8f0; color: #334155; }
+        .message tr:nth-child(even) td { background-color: #f8fafc; }
+        .message h3, .message h4 { margin-top: 0.8rem; margin-bottom: 0.4rem; color: #0f172a; }
+        .message ul, .message ol { padding-left: 1.2rem; margin: 0.4rem 0; }
+        .message p { margin-bottom: 0.4rem; }
+
+        .chat-input-area { padding: 1rem; border-top: 1px solid #e2e8f0; display: flex; gap: 0.5rem; background: #fff; }
+        .chat-input-area input { flex: 1; padding: 0.75rem; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 0.95rem; outline: none; }
+        .chat-input-area button { padding: 0.75rem 1.2rem; background: #2563eb; color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; }
+        .chat-input-area button:hover { background: #1d4ed8; }
+
+        /* 중앙 드래그 리사이저 바 */
+        .resizer {
+            width: 8px;
+            background: #cbd5e1;
+            cursor: col-resize;
+            transition: background 0.2s;
+            z-index: 10;
+            flex-shrink: 0;
+        }
+        .resizer:hover, .resizer.resizing {
+            background: #2563eb;
+        }
+
+        /* 오른쪽 패널: 지도 영역 */
+        .map-container { flex: 1; height: 100vh; position: relative; min-width: 300px; }
+        #map { width: 100%; height: 100%; }
+        
+        /* 지도 위 정보 뱃지 및 범례 클릭 가능 스타일 */
+        .map-info-overlay { 
+            position: absolute; 
+            top: 15px; 
+            right: 15px; 
+            z-index: 1000; 
+            background: rgba(255, 255, 255, 0.95); 
+            padding: 12px 18px; 
+            border-radius: 8px; 
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15); 
+            font-size: 0.85rem; 
+            max-height: 80vh; 
+            overflow-y: auto; 
+        }
+        .map-info-overlay h4 { margin-bottom: 6px; color: #0f172a; }
+        .legend-item { display: flex; align-items: center; gap: 6px; margin-top: 4px; white-space: nowrap; }
+        .clickable-legend {
+            cursor: pointer;
+            padding: 4px 6px;
+            border-radius: 6px;
+            transition: all 0.2s ease;
+            user-select: none;
+        }
+        .clickable-legend:hover {
+            background-color: #f1f5f9;
+        }
+        .clickable-legend.active {
+            background-color: #eff6ff;
+            outline: 1.5px solid #2563eb;
+            font-weight: bold;
+        }
+        .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+
+        /* 순서 번호 커스텀 마커 (경로 중앙 표기용) */
+        .number-icon {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: transparent;
+        }
+        .number-badge {
+            width: 26px;
+            height: 26px;
+            border-radius: 50%;
+            color: #ffffff;
+            font-weight: bold;
+            font-size: 13px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 2px solid #ffffff;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 왼쪽: AI 대화 패널 -->
+    <div class="chat-container" id="leftPanel">
+        <div class="chat-header">
+            <div class="header-title-group">
+                <img src="찾서그림.jpg" alt="SK텔레콤과 함께하는 찾아가는 서비스" class="header-banner">
+                <h1>✈️ AI 출장 컨시어지 Agent</h1>
+                <button class="policy-btn" onclick="openPolicyModal()">📋 제도</button>
+            </div>
+        </div>
+        <div class="chat-messages" id="chatMessages">
+            <div class="message bot">안녕하세요! 국내출장 스케줄 기획 및 지도 안내를 도와드리는 AI Agent입니다.
+
+출장 일정이나 방문 지역을 편하게 말씀해 주세요. 입력하신 정보를 표로 깔끔하게 정리해 드립니다.
+(예시: "2026년 10월 12일에 출발해서 대전 유성구랑 대구 중구 방문 예정이야.)
+
+💡 Tip: 지도 사이의 구분선을 마우스로 끌어 대화창 폭을 넓힐 수 있습니다.</div>
+        </div>
+        <div class="chat-input-area">
+            <input type="text" id="userInput" placeholder="메시지를 입력하세요 (예: 2일차 오전에 대구 수성구 추가해줘)" onkeypress="if(event.key==='Enter') sendMessage()">
+            <button onclick="sendMessage()">전송</button>
+        </div>
+    </div>
+
+    <!-- 제도 안내 모달 팝업 창 -->
+    <div class="modal-overlay" id="policyModal" onclick="closePolicyModal(event)">
+        <div class="modal-content" onclick="event.stopPropagation()">
+            <div class="modal-header">
+                <h3>📜 출장 관련 제도 안내</h3>
+                <button class="modal-close" onclick="closePolicyModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <ul>
+                    <li>시외출장시, 숙박비 1박당 15만원 한도</li>
+                    <li>SKT 지역사옥<sup>(부산, 대전, 대구, 광주)</sup>의 회사차량 이용 가능</li>
+                </ul>
+                <div class="modal-footer-note">
+                    <span>💡 Agent에 요청하면 제도 추가/변경이 가능합니다.</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 중앙: 너비 조절 리사이저 바 -->
+    <div class="resizer" id="dragResizer"></div>
+
+    <!-- 오른쪽: 지도 표시 패널 -->
+    <div class="map-container" id="rightPanel">
+        <div id="map"></div>
+        <div class="map-info-overlay">
+            <h4>📍 출장 거점 지도 보기</h4>
+            <div class="legend-item"><span class="dot" style="background:#ef4444;"></span> T타워 (본사)</div>
+            <div class="legend-item"><span class="dot" style="background:#3b82f6;"></span> SKT 지역사옥</div>
+            <div id="routeLegend">
+                <div class="legend-item"><span class="dot" style="background:#2563eb;"></span> 이동 구간 순서</div>
+                <div class="legend-item"><span class="dot" style="background:#f59e0b;"></span> 구간별 경로 (구간 클릭시 강조)</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Leaflet JS & Marked Library -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script>
+        const GEMINI_API_KEY = "AQ.Ab8RN6IF59WMJHfv1j_aXjxgpklbf9JVPKPY3sh2c-nINmYlXQ";
+
+        // 모달 제어 함수
+        function openPolicyModal() {
+            document.getElementById('policyModal').style.display = 'flex';
+        }
+
+        function closePolicyModal(e) {
+            if (!e || e.target === document.getElementById('policyModal') || e.target.classList.contains('modal-close')) {
+                document.getElementById('policyModal').style.display = 'none';
+            }
+        }
+
+        // 1. 지도 초기화
+        const map = L.map('map').setView([36.35, 127.8], 7);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 18,
+            attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+
+        let mapWaypointMarkers = [];
+        let mapPolylines = [];
+        let mapSegmentMarkers = []; // 경로 노선 중앙 번호 마커들
+        let currentHighlightedIndex = null;
+
+        const baseLocations = {
+            "T타워": { lat: 37.5663, lng: 126.9850, title: "T타워 (서울 을지로)" },
+            "대전 사옥": { lat: 36.3512, lng: 127.3870, title: "SKT 대전사옥" },
+            "대구 사옥": { lat: 35.8656, lng: 128.6014, title: "SKT 대구사옥" },
+            "부산 사옥": { lat: 35.1550, lng: 129.0596, title: "SKT 부산사옥" },
+            "광주 사옥": { lat: 35.1595, lng: 126.8526, title: "SKT 광주사옥" }
+        };
+
+        Object.values(baseLocations).forEach(loc => {
+            L.circleMarker([loc.lat, loc.lng], {
+                radius: 8,
+                fillColor: loc.title.includes("T타워") ? "#ef4444" : "#3b82f6",
+                color: "#fff",
+                weight: 2,
+                opacity: 1,
+                fillOpacity: 0.9
+            }).addTo(map).bindPopup(`<b>${loc.title}</b>`);
+        });
+
+        // 2. 패널 리사이즈 (드래그) 이벤트 구현
+        const resizer = document.getElementById('dragResizer');
+        const leftPanel = document.getElementById('leftPanel');
+        let isResizing = false;
+
+        resizer.addEventListener('mousedown', (e) => {
+            isResizing = true;
+            resizer.classList.add('resizing');
+            document.body.style.cursor = 'col-resize';
+            document.body.style.userSelect = 'none';
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (!isResizing) return;
+
+            const windowWidth = window.innerWidth;
+            let newLeftWidth = (e.clientX / windowWidth) * 100;
+
+            if (newLeftWidth < 20) newLeftWidth = 20;
+            if (newLeftWidth > 80) newLeftWidth = 80;
+
+            leftPanel.style.width = `${newLeftWidth}%`;
+
+            if (map) {
+                map.invalidateSize();
+            }
+        });
+
+        document.addEventListener('mouseup', () => {
+            if (isResizing) {
+                isResizing = false;
+                resizer.classList.remove('resizing');
+                document.body.style.cursor = 'default';
+                document.body.style.userSelect = 'auto';
+                if (map) {
+                    map.invalidateSize();
+                }
+            }
+        });
+
+        // 3. 대화 보관 및 시스템 프롬프트
+        let chatHistory = [];
+
+        const SYSTEM_INSTRUCTION = `
+당신은 'AI 출장 컨시어지 Agent'입니다. 대화를 통해 출장 변수(날짜, 방문지 등)를 수집 및 수정하고, 사용자가 승인할 때 최적 출장 스케줄을 기획합니다.
+
+[기본 거점]
+- 출발/복귀: T타워 (서울 중구 을지로 65)
+- SKT 사옥: 서울(중구 을지로 65), 대전(서구 문정로 41), 대구(중구 달구벌대로 2171), 부산(부산진구 신천대로 258), 광주(광산구 무진대로 269)
+
+[제약 조건]
+1. 렌터카 절대 불가.
+2. 1박 15만원 이하 숙소.
+3. 회사차량은 SKT 사옥 대여/반납 필수 (대여/반납 각 20분 포함, 대여/반납 시점과 횟수는 자유롭게 선택가능, 대여한 사옥에만 회사차량 반납 가능).
+4. 모든 이동시간에 15% 버퍼 추가.
+5. 화살표 표시는 standard text( -> 또는 → ) 사용.
+
+[답변 가시성 규칙]
+- 일정을 정리하거나 타임라인을 제공할 때 단순 텍스트 나열 대신 **마크다운 표(Markdown Table)**를 적극 활용하세요.
+
+[대화 및 일정 처리 워크플로우]
+
+1단계: 일정 수집 및 통합 정리 (기본 대화 모드)
+- 사용자가 출장 일정 정보를 일부라도 전달하거나 변경할 때마다, 기존 일정과 합쳐서 아래와 같은 **마크다운 표(Markdown Table)**로 가시성 높게 정리하세요.
+
+| 일차 / 날짜 | 시간대 | 방문지 / 일정 내용 | 비고 |
+|:---:|:---:|:---|:---|
+| 1일차 (10/12) | 오전 | 대전 유성구 방문 | - |
+
+- 만약 기존 일정과 충돌 시 변경 여부를 물어보세요.
+- 정리된 답변 맨 마지막 줄에는 **반드시 정확히 아래 문구를 포함하세요**:
+  "이 일정으로 출장 스케줄을 짜 줄까요?"
+- ⚠️ 사용자가 확정하기 전까지는 상세 타임라인 스케줄이나 숙소 추천 목록을 미리 작성하지 마세요.
+
+2단계: 최종 스케줄 생성 (사용자 승인 시)
+- 사용자가 "응", "네", "좋아", "진행해줘" 등 긍정적인 답변을 한 경우에만 상세 2박 3일 출장 리포트 및 스케줄을 생성하세요.
+- 아래 내용들을 모두 **마크다운 표(Markdown Table)** 형태로 작성하세요:
+  1) **3가지 이동 수단별 비교 분석 표(대중교통만 이용, 승용차량만 이용, 대중교통과 회사차량 병행이용)**
+  2) **1박 15만원 이하 숙소 추천 표 (7곳)**
+  3) **식당 추천 표(근처에 키다리아저씨 추천 식당이 있다면, 식당이름 우상단에 위첨자로 "키다리아저씨 추천 식당" 표기) (5곳)**
+  4) **3가지 최적 타임라인 스케줄 표**:
+     - Case A: 최속 경로(대중교통)
+     - Case B: 최속 경로(승용차량)
+     - Case C: 안전보건 경로 (대중교통과 회사차량 병행이용)
+  5) 답변 끝부분에 지도 경로 생성을 위한 **[MAP_DATA] 태그** 포함
+
+[MAP_DATA 태그 형식 예시]
+[MAP_DATA]
+{
+  "routes": [
+    {"name": "T타워", "lat": 37.5663, "lng": 126.9850},
+    {"name": "대전 유성구", "lat": 36.3622, "lng": 127.3563},
+    {"name": "대구 중구", "lat": 35.8688, "lng": 128.5932},
+    {"name": "부산 해운대", "lat": 35.1631, "lng": 129.1636},
+    {"name": "광주 광산구", "lat": 35.1539, "lng": 126.7915},
+    {"name": "T타워", "lat": 37.5663, "lng": 126.9850}
+  ]
+}
+[/MAP_DATA]
+`;
+
+        // 4. 메시지 전송 로직
+        async function sendMessage() {
+            const inputField = document.getElementById("userInput");
+            const messageText = inputField.value.trim();
+
+            if (!messageText) return;
+
+            appendMessage(messageText, "user");
+            inputField.value = "";
+
+            const loadingDiv = appendMessage("생각 중입니다... 🔍", "bot");
+
+            try {
+                const modelName = "gemini-3.5-flash-lite";
+                const responseText = await callGeminiAPI(GEMINI_API_KEY, modelName, messageText);
+                
+                loadingDiv.remove();
+
+                const cleanText = await processMapDataAndRender(responseText);
+                appendMessage(cleanText, "bot");
+
+            } catch (error) {
+                loadingDiv.innerText = "❌ 오류가 발생했습니다: " + error.message;
+            }
+        }
+
+        function appendMessage(text, sender) {
+            const chatMessages = document.getElementById("chatMessages");
+            const msgDiv = document.createElement("div");
+            msgDiv.className = `message ${sender}`;
+            
+            if (sender === "bot") {
+                msgDiv.innerHTML = marked.parse(text);
+            } else {
+                msgDiv.innerText = text;
+            }
+
+            chatMessages.appendChild(msgDiv);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+            return msgDiv;
+        }
+
+        // 5. API 호출
+        async function callGeminiAPI(apiKey, modelName, userText) {
+            chatHistory.push({ role: "user", parts: [{ text: userText }] });
+
+            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
+
+            const payload = {
+                systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+                contents: chatHistory
+            };
+
+            const response = await fetch(endpoint, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+
+            if (!response.ok) {
+                const err = await response.json();
+                throw new Error(err.error?.message || "API 호출 실패");
+            }
+
+            const data = await response.json();
+            const botReply = data.candidates[0].content.parts[0].text;
+
+            chatHistory.push({ role: "model", parts: [{ text: botReply }] });
+            return botReply;
+        }
+
+        // 6. 특정 구간 강조/복원 함수 (범례 클릭 이벤트용)
+        function highlightSegment(index) {
+            const legendItems = document.querySelectorAll('.clickable-legend');
+            
+            if (currentHighlightedIndex === index) {
+                // 이미 선택된 구간 클릭 시 선택 해제 (전체 선명하게 복원)
+                currentHighlightedIndex = null;
+                mapPolylines.forEach(p => p.setStyle({ opacity: 0.85, weight: 6 }));
+                mapSegmentMarkers.forEach(m => m.setOpacity(1.0));
+                legendItems.forEach(el => el.classList.remove('active'));
+            } else {
+                // 지정된 구간만 강조, 나머지는 옅게 처리
+                currentHighlightedIndex = index;
+                
+                mapPolylines.forEach((p, idx) => {
+                    if (idx === index) {
+                        p.setStyle({ opacity: 1.0, weight: 8 });
+                        p.bringToFront();
+                    } else {
+                        p.setStyle({ opacity: 0.15, weight: 3 });
+                    }
+                });
+
+                mapSegmentMarkers.forEach((m, idx) => {
+                    if (idx === index) {
+                        m.setOpacity(1.0);
+                        if (m.getElement()) m.getElement().style.zIndex = 1000;
+                    } else {
+                        m.setOpacity(0.2);
+                    }
+                });
+
+                legendItems.forEach((el, idx) => {
+                    if (idx === index) {
+                        el.classList.add('active');
+                    } else {
+                        el.classList.remove('active');
+                    }
+                });
+            }
+        }
+
+        // 7. 지도 파싱 및 그리기
+        async function processMapDataAndRender(fullText) {
+            const mapDataRegex = /\[MAP_DATA\]([\s\S]*?)\[\/MAP_DATA\]/;
+            const match = fullText.match(mapDataRegex);
+
+            if (match && match[1]) {
+                try {
+                    const jsonStr = match[1].trim();
+                    const mapData = JSON.parse(jsonStr);
+                    await drawRouteOnMap(mapData.routes);
+                } catch (e) {
+                    console.error("Map Data Parsing Error:", e);
+                }
+                return fullText.replace(mapDataRegex, "").trim();
+            }
+            return fullText;
+        }
+
+        async function drawRouteOnMap(routes) {
+            // 이전 객체들 초기화
+            mapWaypointMarkers.forEach(m => map.removeLayer(m));
+            mapWaypointMarkers = [];
+            
+            mapPolylines.forEach(p => map.removeLayer(p));
+            mapPolylines = [];
+
+            mapSegmentMarkers.forEach(m => map.removeLayer(m));
+            mapSegmentMarkers = [];
+
+            currentHighlightedIndex = null;
+
+            const routeLegendContainer = document.getElementById('routeLegend');
+
+            if (!routes || routes.length === 0) {
+                if (routeLegendContainer) {
+                    routeLegendContainer.innerHTML = `
+                        <div class="legend-item"><span class="dot" style="background:#2563eb;"></span> 이동 구간 순서</div>
+                        <div class="legend-item"><span class="dot" style="background:#f59e0b;"></span> 구간별 경로 (구간 클릭시 강조)</div>
+                    `;
+                }
+                return;
+            }
+
+            const latLngs = [];
+
+            // 1) 거점 위치 서클 마커 생성
+            routes.forEach((pt, index) => {
+                latLngs.push([pt.lat, pt.lng]);
+
+                const waypointMarker = L.circleMarker([pt.lat, pt.lng], {
+                    radius: 6,
+                    fillColor: "#0f172a",
+                    color: "#ffffff",
+                    weight: 2,
+                    opacity: 1,
+                    fillOpacity: 0.9
+                }).addTo(map).bindPopup(`<b>방문지: ${pt.name}</b>`);
+
+                mapWaypointMarkers.push(waypointMarker);
+            });
+
+            const segmentColors = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316'];
+
+            // 2) 지도 우상단 범례(Overlay) 동적 생성 (클릭 시 해당 구간만 강조)
+            if (routeLegendContainer && routes.length > 1) {
+                let legendHtml = '<div style="margin-top:6px; font-size:0.78rem; color:#64748b; margin-bottom:4px;">👇 클릭 시 해당 이동노선만 강조</div>';
+                for (let i = 0; i < routes.length - 1; i++) {
+                    const start = routes[i];
+                    const end = routes[i + 1];
+                    const segColor = segmentColors[i % segmentColors.length];
+                    legendHtml += `
+                        <div class="legend-item clickable-legend" onclick="highlightSegment(${i})">
+                            <span class="dot" style="background:${segColor};"></span>
+                            <b>${i + 1}구간:</b> ${start.name} ➔ ${end.name}
+                        </div>`;
+                }
+                routeLegendContainer.innerHTML = legendHtml;
+            }
+
+            // 3) 이동노선 및 이동노선 '가운데'에 순서 번호 마커 추가
+            for (let i = 0; i < routes.length - 1; i++) {
+                const start = routes[i];
+                const end = routes[i + 1];
+                const segColor = segmentColors[i % segmentColors.length];
+
+                let routePath = [];
+                
+                try {
+                    const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${start.lng},${start.lat};${end.lng},${end.lat}?overview=full&geometries=geojson`;
+                    const res = await fetch(osrmUrl);
+                    const data = await res.json();
+
+                    if (data.routes && data.routes.length > 0) {
+                        routePath = data.routes[0].geometry.coordinates.map(coord => [coord[1], coord[0]]);
+                    } else {
+                        throw new Error("경로 데이터 없음");
+                    }
+                } catch (e) {
+                    routePath = [[start.lat, start.lng], [end.lat, end.lng]];
+                }
+
+                // 이동노선 그려주기
+                const polyline = L.polyline(routePath, {
+                    color: segColor,
+                    weight: 6,
+                    opacity: 0.85
+                }).addTo(map);
+
+                polyline.bindPopup(`<b>${i + 1}구간:</b> ${start.name} ➔ ${end.name}`);
+                mapPolylines.push(polyline);
+
+                // 노선의 중앙 좌표 계산 (노선 점들 중 중간 지점)
+                const midIndex = Math.floor(routePath.length / 2);
+                const midCoord = routePath[midIndex];
+
+                // 노선 중앙에 들어갈 순서 번호 아이콘 생성
+                const numberIcon = L.divIcon({
+                    className: 'number-icon',
+                    html: `<div class="number-badge" style="background-color: ${segColor};">${i + 1}</div>`,
+                    iconSize: [26, 26],
+                    iconAnchor: [13, 13]
+                });
+
+                const segMarker = L.marker(midCoord, {
+                    icon: numberIcon,
+                    zIndexOffset: 500 + i
+                }).addTo(map).bindPopup(`<b>${i + 1}구간 중앙 지점</b><br>${start.name} ➔ ${end.name}`);
+
+                mapSegmentMarkers.push(segMarker);
+            }
+
+            const bounds = L.latLngBounds(latLngs);
+            map.fitBounds(bounds, { padding: [50, 50] });
+        }
+    </script>
+</body>
+</html>
